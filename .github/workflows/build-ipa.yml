@@ -1,0 +1,62 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract iOS project structure
+        run: |
+          ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            unzip -o "$ZIP_FILE"
+          fi
+
+      - name: Fetch and generate App Icon and Logo from website
+        run: |
+          mkdir -p CommScanner/Assets.xcassets/AppIcon.appiconset
+          mkdir -p CommScanner/Assets.xcassets/AppLogo.imageset
+          curl -fsSL https://andalusiascanner.com/logo.png -o /tmp/site_logo.png
+          sips -s format png -z 1024 1024 /tmp/site_logo.png --out CommScanner/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          sips -s format png -z 512 512 /tmp/site_logo.png --out CommScanner/Assets.xcassets/AppLogo.imageset/AppLogo.png
+          echo '{"info":{"author":"xcode","version":1}}' > CommScanner/Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"AppIcon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > CommScanner/Assets.xcassets/AppIcon.appiconset/Contents.json
+          echo '{"images":[{"filename":"AppLogo.png","idiom":"universal"}],"info":{"author":"xcode","version":1}}' > CommScanner/Assets.xcassets/AppLogo.imageset/Contents.json
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned Release App
+        run: |
+          xcodebuild \
+            -project CommScanner.xcodeproj \
+            -scheme CommScanner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/CommScanner.app Payload/
+          zip -r CommScanner-unsigned.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CommScanner-unsigned-ipa
+          path: CommScanner-unsigned.ipa
